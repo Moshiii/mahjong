@@ -12,6 +12,7 @@ if ROOT not in sys.path:
 
 from ai.policy_v1 import rank_discard_options
 from engine.tiles import TILE_TYPES, hand_to_pretty, index_to_tile, parse_hand, total_tiles
+from rules.harbin import reducing_draws_for_13
 
 
 def random_hand_14(rng: random.Random) -> tuple[int, ...]:
@@ -59,6 +60,11 @@ def main() -> None:
         default=None,
         help="Random seed for reproducible sampling.",
     )
+    parser.add_argument(
+        "--show-reduce-draws",
+        action="store_true",
+        help="Show draw tiles that can reduce shanten for each shown discard option.",
+    )
     args = parser.parse_args()
 
     if args.topk <= 0:
@@ -73,9 +79,16 @@ def main() -> None:
         print(f"hand={hand_to_pretty(counts)}")
         for i, row in enumerate(ranked[: args.topk], 1):
             waits = ",".join(index_to_tile(w) for w in row["waits"]) or "-"
+            extra = ""
+            if args.show_reduce_draws:
+                nxt13 = list(counts)
+                nxt13[row["discard"]] -= 1
+                rdraws = reducing_draws_for_13(tuple(nxt13))
+                rtext = ",".join(index_to_tile(x) for x in rdraws) or "-"
+                extra = f" reduce_draws={rtext}"
             print(
                 f"{i:02d}. discard={index_to_tile(row['discard'])} "
-                f"shanten={row['shanten']} ukeire={row['ukeire']} waits={waits}"
+                f"shanten={row['shanten']} ukeire={row['ukeire']} waits={waits}{extra}"
             )
         return
 
@@ -88,9 +101,16 @@ def main() -> None:
         print(f"sample={s:02d} hand={hand_to_pretty(counts)}")
         for i, row in enumerate(ranked[: args.topk], 1):
             waits = ",".join(index_to_tile(w) for w in row["waits"]) or "-"
+            extra = ""
+            if args.show_reduce_draws:
+                nxt13 = list(counts)
+                nxt13[row["discard"]] -= 1
+                rdraws = reducing_draws_for_13(tuple(nxt13))
+                rtext = ",".join(index_to_tile(x) for x in rdraws) or "-"
+                extra = f" reduce_draws={rtext}"
             print(
                 f"  {i}. discard={index_to_tile(row['discard'])} "
-                f"shanten={row['shanten']} ukeire={row['ukeire']} waits={waits}"
+                f"shanten={row['shanten']} ukeire={row['ukeire']} waits={waits}{extra}"
             )
 
 

@@ -100,6 +100,39 @@ def shanten_to_win_from_13(counts: Sequence[int]) -> int:
     return _shanten_to_win_from_13_cached(tuple(counts))
 
 
+@lru_cache(maxsize=None)
+def _reducing_draws_for_13_cached(state: Tuple[int, ...]) -> Tuple[int, ...]:
+    """
+    For a 13-tile state, return draw tiles that can reduce shanten
+    after draw + optimal discard.
+    """
+    base = _shanten_to_win_from_13_cached(state)
+    out: List[int] = []
+    for draw in range(TILE_TYPES):
+        if state[draw] >= MAX_COPIES:
+            continue
+        hand14 = list(state)
+        hand14[draw] += 1
+        best = 99
+        for discard in range(TILE_TYPES):
+            if hand14[discard] == 0:
+                continue
+            nxt13 = hand14.copy()
+            nxt13[discard] -= 1
+            s2 = _shanten_to_win_from_13_cached(tuple(nxt13))
+            if s2 < best:
+                best = s2
+                if best == 0:
+                    break
+        if best < base:
+            out.append(draw)
+    return tuple(out)
+
+
+def reducing_draws_for_13(counts: Sequence[int]) -> Tuple[int, ...]:
+    return _reducing_draws_for_13_cached(tuple(counts))
+
+
 def evaluate_discard_options_14(counts14: Sequence[int]) -> List[Dict[str, object]]:
     if sum(counts14) != 14:
         raise ValueError("evaluate_discard_options_14 expects 14 tiles")
