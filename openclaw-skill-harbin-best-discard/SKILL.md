@@ -15,6 +15,7 @@ Use this skill when the user asks: "这14张打哪张最好" or similar.
 2. Higher ukeire second
 3. More waits third
 - Returns the best discard and top candidates
+- Optional: show draws that can reduce shanten and their estimated total count
 
 ## Tile format
 - `w` = 万, `t` = 条, `b` = 饼, `z` = 红中
@@ -25,8 +26,15 @@ Use this skill when the user asks: "这14张打哪张最好" or similar.
 python3 scripts/best_discard.py --hand "1w1w2w3w4w5t6t7t3b4b5b7b7bz" --topk 3
 ```
 
+With reduce-draw details:
+```bash
+python3 scripts/best_discard.py --hand "2w 3w 6w 7w 8w 5b 5b 5b 8b 9b 6b 4w 5w z" --topk 3 --show-reduce-draws
+```
+
 ## Output meaning
 - `discard`: recommended tile to discard
 - `shanten`: distance to tenpai (0 means already tenpai)
 - `ukeire`: number of effective incoming tiles
 - `waits`: winning tiles if tenpai
+- `reduce_draws` (optional): draws that can reduce shanten; fallback to heuristic useful draws when strict result is empty
+- `reduce_ukeire` (optional): estimated total remaining copies for `reduce_draws`

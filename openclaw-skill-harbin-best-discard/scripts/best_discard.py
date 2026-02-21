@@ -110,36 +110,87 @@ def is_win_14(counts: Sequence[int]) -> bool:
     return False
 
 
-def winning_tiles_for_13(counts: Sequence[int]) -> Tuple[int, ...]:
-    if sum(counts) != 13:
+@lru_cache(maxsize=None)
+def winning_tiles_for_13(state: Tuple[int, ...]) -> Tuple[int, ...]:
+    if sum(state) != 13:
         return tuple()
     wins: List[int] = []
     for i in range(TILE_TYPES):
-        if counts[i] >= MAX_COPIES:
+        if state[i] >= MAX_COPIES:
             continue
-        nxt = list(counts)
+        nxt = list(state)
         nxt[i] += 1
         if is_win_14(nxt):
             wins.append(i)
     return tuple(wins)
 
 
-def shanten_to_win_from_13(counts: Sequence[int]) -> int:
-    if winning_tiles_for_13(counts):
+@lru_cache(maxsize=None)
+def shanten_to_win_from_13(state: Tuple[int, ...]) -> int:
+    if winning_tiles_for_13(state):
         return 0
     for draw in range(TILE_TYPES):
-        if counts[draw] >= MAX_COPIES:
+        if state[draw] >= MAX_COPIES:
             continue
-        hand14 = list(counts)
+        hand14 = list(state)
         hand14[draw] += 1
         for discard in range(TILE_TYPES):
             if hand14[discard] == 0:
                 continue
             nxt13 = hand14.copy()
             nxt13[discard] -= 1
-            if winning_tiles_for_13(nxt13):
+            if winning_tiles_for_13(tuple(nxt13)):
                 return 1
     return 2
+
+
+def approx_useful_draws_13(state: Tuple[int, ...]) -> Tuple[int, ...]:
+    cand = set()
+    for i, c in enumerate(state):
+        if c <= 0:
+            continue
+        cand.add(i)
+        if i == 27:
+            continue
+        base = (i // 9) * 9
+        r = i % 9
+        for d in (-2, -1, 1, 2):
+            rr = r + d
+            if 0 <= rr < 9:
+                cand.add(base + rr)
+    out = [x for x in cand if state[x] < MAX_COPIES]
+    out.sort()
+    return tuple(out)
+
+
+@lru_cache(maxsize=None)
+def reducing_draws_for_13(state: Tuple[int, ...]) -> Tuple[int, ...]:
+    base = shanten_to_win_from_13(state)
+    out: List[int] = []
+    for draw in range(TILE_TYPES):
+        if state[draw] >= MAX_COPIES:
+            continue
+        hand14 = list(state)
+        hand14[draw] += 1
+        improved = False
+        for discard in range(TILE_TYPES):
+            if hand14[discard] == 0:
+                continue
+            nxt13 = hand14.copy()
+            nxt13[discard] -= 1
+            if shanten_to_win_from_13(tuple(nxt13)) < base:
+                improved = True
+                break
+        if improved:
+            out.append(draw)
+    if out:
+        return tuple(out)
+    return approx_useful_draws_13(state)
+
+
+def reducing_ukeire_for_13(state: Tuple[int, ...]) -> int:
+    draws = reducing_draws_for_13(state)
+    return sum(MAX_COPIES - state[d] for d in draws)
 
 
 def evaluate_discard_options_14(counts14: Sequence[int]) -> List[Dict[str, object]]:
@@ -149,12 +200,12 @@ def evaluate_discard_options_14(counts14: Sequence[int]) -> List[Dict[str, objec
             continue
         nxt13 = list(counts14)
         nxt13[discard] -= 1
-        waits = winning_tiles_for_13(nxt13)
+        waits = winning_tiles_for_13(tuple(nxt13))
         ukeire = sum(MAX_COPIES - nxt13[w] for w in waits)
         options.append(
             {
                 "discard": discard,
-                "shanten": shanten_to_win_from_13(nxt13),
+                "shanten": shanten_to_win_from_13(tuple(nxt13)),
                 "ukeire": ukeire,
                 "waits": waits,
                 "wait_count": len(waits),
@@ -176,15 +227,28 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Harbin best discard recommender")
     parser.add_argument("--hand", required=True, help="14 tiles, e.g. 1w1w2w3w4w5t6t7t3b4b5b7b7bz")
     parser.add_argument("--topk", type=int, default=3)
+    parser.add_argument(
+        "--show-reduce-draws",
+        action="store_true",
+        help="Show draws that can reduce shanten (with heuristic fallback) and reduce_ukeire.",
+    )
     args = parser.parse_args()
 
     counts = parse_hand(args.hand)
     ranked = evaluate_discard_options_14(counts)
     for i, row in enumerate(ranked[: args.topk], 1):
         waits = ",".join(index_to_tile(w) for w in row["waits"]) or "-"
+        extra = ""
+        if args.show_reduce_draws:
+            nxt13 = list(counts)
+            nxt13[row["discard"]] -= 1
+            rdraws = reducing_draws_for_13(tuple(nxt13))
+            rtext = ",".join(index_to_tile(x) for x in rdraws) or "-"
+            rukeire = reducing_ukeire_for_13(tuple(nxt13))
+            extra = f" reduce_draws={rtext} reduce_ukeire={rukeire}"
         print(
             f"{i:02d}. discard={index_to_tile(row['discard'])} "
-            f"shanten={row['shanten']} ukeire={row['ukeire']} waits={waits}"
+            f"shanten={row['shanten']} ukeire={row['ukeire']} waits={waits}{extra}"
         )
 
 
