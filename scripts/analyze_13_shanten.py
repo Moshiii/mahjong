@@ -15,9 +15,7 @@ if ROOT not in sys.path:
 from rules.harbin_official import (  # noqa: E402
     MAX_COPIES,
     TILE_TYPES,
-    hand_to_text,
     parse_hand,
-    waiting_tiles_for_13,
 )
 
 try:
@@ -73,6 +71,37 @@ def _random_13() -> tuple[int, ...]:
     return tuple(counts)
 
 
+def _deal_13_with_wall() -> tuple[tuple[int, ...], list[int]]:
+    deck: list[int] = []
+    for i in range(TILE_TYPES):
+        deck.extend([i] * MAX_COPIES)
+    random.shuffle(deck)
+
+    hand = [0] * TILE_TYPES
+    wall = [0] * TILE_TYPES
+    for x in deck[:13]:
+        hand[x] += 1
+    for x in deck[13:]:
+        wall[x] += 1
+    return tuple(hand), wall
+
+
+def _draw_from_wall(wall: list[int]) -> int | None:
+    total = sum(wall)
+    if total <= 0:
+        return None
+    r = random.randrange(total)
+    acc = 0
+    for i, c in enumerate(wall):
+        if c <= 0:
+            continue
+        acc += c
+        if r < acc:
+            wall[i] -= 1
+            return i
+    return None
+
+
 def _counts_to_compact(counts: Sequence[int]) -> str:
     w = "".join(str(i + 1) * counts[i] for i in range(0, 9))
     t = "".join(str(i - 8) * counts[i] for i in range(9, 18))
@@ -117,47 +146,17 @@ def _idx_to_cn_tile(i: int) -> str:
     return f"{i - 17}饼"
 
 
-def _fast_harbin_iishanten_check(counts13: Sequence[int], py_useful_idx: Sequence[int]) -> tuple[int, ...]:
-    """
-    Fast check for 13-tile iishanten (py_shanten==1):
-    only traverse PyMahjongGB useful draws, and test whether there exists
-    draw+discard leading to Harbin tenpai.
-    """
-    hb_draws: set[int] = set()
-    for draw in py_useful_idx:
-        if counts13[draw] >= MAX_COPIES:
-            continue
-
-        hand14 = list(counts13)
-        hand14[draw] += 1
-
-        for discard in range(TILE_TYPES):
-            if hand14[discard] == 0:
-                continue
-            nxt13 = hand14.copy()
-            nxt13[discard] -= 1
-            waits = waiting_tiles_for_13(tuple(nxt13))
-            if waits:
-                hb_draws.add(draw)
-                break
-
-    return tuple(sorted(hb_draws))
-
-
 @lru_cache(maxsize=None)
 def _effective_regular_metrics_13(state: Tuple[int, ...]) -> tuple[int, tuple[int, ...], int]:
     mj_hand = _counts_to_mjgb_hand(state)
     py_shanten, py_useful_codes = RegularShanten(hand=mj_hand)
     py_useful_idx = tuple(sorted({_mjgb_code_to_idx(x) for x in py_useful_codes}))
-    final_useful_idx = py_useful_idx
-    if py_shanten == 1:
-        hb_draws_idx = _fast_harbin_iishanten_check(state, py_useful_idx)
-        if hb_draws_idx:
-            final_useful_idx = hb_draws_idx
-    return py_shanten, final_useful_idx, _remaining_count(state, final_useful_idx)
+    return py_shanten, py_useful_idx, _remaining_count(state, py_useful_idx)
 
 
-def _best_discard_after_draw(counts13: Sequence[int], draw: int) -> tuple[int, int, int]:
+def _best_discard_after_draw(
+    counts13: Sequence[int], draw: int
+) -> tuple[int, int, int, int, int]:
     hand14 = list(counts13)
     hand14[draw] += 1
     best = None
@@ -167,49 +166,32 @@ def _best_discard_after_draw(counts13: Sequence[int], draw: int) -> tuple[int, i
         nxt13 = hand14.copy()
         nxt13[discard] -= 1
         s, _u, uc = _effective_regular_metrics_13(tuple(nxt13))
-        # lower shanten better, higher useful_count better, then smaller idx
         score = (s, -uc, discard)
         if best is None or score < best[0]:
-            best = (score, discard, s, uc)
+            best = (score, discard, s, uc, 0, 0)
     if best is None:
-        return draw, 99, 0
-    return best[1], best[2], best[3]
+        return draw, 99, 0, 9, 0
+    return best[1], best[2], best[3], best[4], best[5]
 
 
 def _analyze_line(counts: Sequence[int], explain: bool) -> str:
-    mj_hand = _counts_to_mjgb_hand(counts)
-    py_shanten, py_useful_codes = RegularShanten(hand=mj_hand)
-    py_useful_idx = tuple(sorted({_mjgb_code_to_idx(x) for x in py_useful_codes}))
-
-    final_useful_idx = py_useful_idx
-    # Fast Harbin-side filtering only when iishanten in regular model.
-    if py_shanten == 1:
-        hb_draws_idx = _fast_harbin_iishanten_check(counts, py_useful_idx)
-        if hb_draws_idx:
-            final_useful_idx = hb_draws_idx
+    py_shanten, final_useful_idx, final_useful_count = _effective_regular_metrics_13(tuple(counts))
 
     base = (
         f"hand={_counts_to_compact(counts)} | "
         f"shanten={py_shanten} | "
-        f"useful_count={_remaining_count(counts, final_useful_idx)} | "
+        f"useful_count={final_useful_count} | "
         f"useful_draws={_idxs_to_compact(final_useful_idx)}"
     )
-    if not final_useful_idx:
+    next_rule, by_discard_metrics = _next_discard_rule(counts, final_useful_idx)
+    if next_rule == "-":
         return base + " | next_discard=-"
 
-    by_discard: dict[int, list[int]] = {}
-    by_discard_metrics: dict[int, list[tuple[int, int]]] = {}
-    for d in final_useful_idx:
-        best_discard, best_s, best_uc = _best_discard_after_draw(counts, d)
-        by_discard.setdefault(best_discard, []).append(d)
-        by_discard_metrics.setdefault(best_discard, []).append((best_s, best_uc))
-
-    plans = []
     explain_parts = []
-    for discard in sorted(by_discard):
-        draw_compact = _idxs_to_compact(sorted(by_discard[discard]))
-        plans.append(f"{draw_compact}>{_idx_to_cn_tile(discard)}")
+    for group in next_rule.split(","):
+        draw_compact, _, discard_tile = group.partition(">")
         if explain:
+            discard = _cn_tile_to_idx(discard_tile)
             metrics = by_discard_metrics[discard]
             s_vals = [x[0] for x in metrics]
             uc_vals = [x[1] for x in metrics]
@@ -219,12 +201,89 @@ def _analyze_line(counts: Sequence[int], explain: bool) -> str:
                 if min(uc_vals) != max(uc_vals)
                 else f"{uc_vals[0]}"
             )
-            explain_parts.append(f"{draw_compact}>{_idx_to_cn_tile(discard)}(s={s_part},uc={uc_part})")
+            explain_parts.append(f"{draw_compact}>{discard_tile}(s={s_part},uc={uc_part})")
 
-    out = base + " | next_discard=" + ",".join(plans)
+    out = base + " | next_discard=" + next_rule
     if explain:
-        out += " | explain=score_by(s asc,uc desc,tile asc);" + ",".join(explain_parts)
+        out += " | explain=policy=regular;score_by(s asc,uc desc,tile asc);" + ",".join(explain_parts)
     return out
+
+
+def _cn_tile_to_idx(t: str) -> int:
+    if t == "中":
+        return 27
+    if t.endswith("万"):
+        return int(t[:-1]) - 1
+    if t.endswith("条"):
+        return 9 + int(t[:-1]) - 1
+    if t.endswith("饼"):
+        return 18 + int(t[:-1]) - 1
+    raise ValueError(f"invalid cn tile: {t}")
+
+
+def _next_discard_rule(
+    counts: Sequence[int], useful_idx: Sequence[int]
+) -> tuple[str, dict[int, list[tuple[int, int]]]]:
+    if not useful_idx:
+        return "-", {}
+    by_discard: dict[int, list[int]] = {}
+    by_discard_metrics: dict[int, list[tuple[int, int]]] = {}
+    for d in useful_idx:
+        best_discard, best_s, best_uc, _x, _y = _best_discard_after_draw(counts, d)
+        by_discard.setdefault(best_discard, []).append(d)
+        by_discard_metrics.setdefault(best_discard, []).append((best_s, best_uc))
+    plans = []
+    for discard in sorted(by_discard):
+        draw_compact = _idxs_to_compact(sorted(by_discard[discard]))
+        plans.append(f"{draw_compact}>{_idx_to_cn_tile(discard)}")
+    return ",".join(plans), by_discard_metrics
+
+
+def _simulate_once(sim_id: int, max_steps: int = 300) -> None:
+    hand, wall = _deal_13_with_wall()
+    s0, u0, uc0 = _effective_regular_metrics_13(tuple(hand))
+    n0, _ = _next_discard_rule(hand, u0)
+    print(
+        f"[sim={sim_id}] start hand={_counts_to_compact(hand)} "
+        f"shanten={s0} useful_count={uc0} useful_draws={_idxs_to_compact(u0)} next_discard={n0}"
+    )
+
+    for step in range(1, max_steps + 1):
+        s, useful_idx, uc = _effective_regular_metrics_13(tuple(hand))
+        if s == 0:
+            print(
+                f"[sim={sim_id}] stop=tenpai step={step - 1} hand={_counts_to_compact(hand)} "
+                f"shanten={s} useful_count={uc} useful_draws={_idxs_to_compact(useful_idx)} "
+                f"waits={_idxs_to_compact(useful_idx)}"
+            )
+            return
+
+        draw = _draw_from_wall(wall)
+        if draw is None:
+            print(f"[sim={sim_id}] stop=wall_empty step={step - 1} hand={_counts_to_compact(hand)} shanten={s}")
+            return
+
+        draw_is_useful = draw in set(useful_idx)
+        if draw_is_useful:
+            discard, _, _, _, _ = _best_discard_after_draw(hand, draw)
+        else:
+            discard = draw
+        hand14 = list(hand)
+        hand14[draw] += 1
+        hand14[discard] -= 1
+        hand = tuple(hand14)
+
+        ns, nuseful_idx, nuc = _effective_regular_metrics_13(tuple(hand))
+        nrule, _ = _next_discard_rule(hand, nuseful_idx)
+        print(
+            f"[sim={sim_id}] step={step} draw={_idx_to_cn_tile(draw)} "
+            f"draw_useful={'Y' if draw_is_useful else 'N'} "
+            f"discard={_idx_to_cn_tile(discard)} hand={_counts_to_compact(hand)} "
+            f"shanten={ns} useful_count={nuc} useful_draws={_idxs_to_compact(nuseful_idx)} "
+            f"next_discard={nrule}"
+        )
+
+    print(f"[sim={sim_id}] stop=max_steps hand={_counts_to_compact(hand)}")
 
 
 def main() -> None:
@@ -235,9 +294,17 @@ def main() -> None:
     mode.add_argument("--hand", required=False, help='13 tiles like "1w 2w 3w 4w 5w 6w 7w 8w 9w 1t 1t 1t z"')
     mode.add_argument("--deal", action="store_true", help="Deal one random 13-tile hand and analyze it")
     parser.add_argument("--demo", action="store_true", help="Run random 13-tile demo samples")
+    parser.add_argument("--sim", type=int, default=0, help="Run N simulations: deal -> random draw -> rule discard until shanten=0")
     parser.add_argument("--samples", type=int, default=5, help="Sample count for --demo (default: 5)")
     parser.add_argument("--explain", action="store_true", help="Print scoring rationale for next_discard")
     args = parser.parse_args()
+
+    if args.sim > 0:
+        if args.hand or args.deal or args.demo:
+            raise SystemExit("--sim cannot be used with --hand/--deal/--demo")
+        for i in range(1, args.sim + 1):
+            _simulate_once(i)
+        return
 
     if args.demo:
         if args.samples <= 0:

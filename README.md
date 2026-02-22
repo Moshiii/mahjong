@@ -34,13 +34,18 @@ python3 scripts/analyze_13_shanten.py --hand "1569w2599t236bzz"
 ```bash
 python3 scripts/analyze_13_shanten.py --deal
 ```
+连续模拟（随机发牌后循环“摸1张->按规则打1张”直到听牌）：
+```bash
+python3 scripts/analyze_13_shanten.py --sim 3
+```
 
 说明：
 - 输出为单行紧凑格式，便于批量采样和日志分析。
-- 默认快速模式：优先计算 `RegularShanten + useful draws`，仅在 `shanten=1` 时做哈尔滨“一进一听”检查并过滤进张。
+- 默认快速模式：使用纯 `RegularShanten + useful draws` 作为策略评分。
 - 输出包含 `next_discard`，格式为 `抓牌>弃牌`，表示“摸到该 useful_draw 后推荐打哪张”。
-- 输出使用紧凑表示（例如 `1234789w12345679t145678bz`），`next_discard` 按“弃牌分组”聚合。
+- 输出使用紧凑中文表示（例如 `1234789万12345679条145678饼中`），`next_discard` 按“弃牌分组”聚合。
 - 随机演示：`python3 scripts/analyze_13_shanten.py --demo --samples 5`
+- 评分解释：`python3 scripts/analyze_13_shanten.py --deal --explain`
 
 ## 牌表示
 - `1w..9w`：万
