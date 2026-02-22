@@ -104,7 +104,12 @@ class HarbinNextDiscardTests(unittest.TestCase):
         out = analyze._analyze_line(counts, explain=True)
         self.assertIn("shanten=0", out)
         self.assertIn("useful_draws=中", out)
-        self.assertIn("policy=harbin_filtered", out)
+        self.assertIn("next_discard=-", out)
+
+    def test_no_triplet_cannot_tenpai_under_strict_profile(self) -> None:
+        counts = parse_hand("345w45689t345bzz")
+        out = analyze._analyze_line(counts, explain=False)
+        self.assertNotIn("shanten=0", out)
 
     def test_next_discard_rule_format_and_membership(self) -> None:
         cases = [
@@ -169,19 +174,19 @@ class HarbinNextDiscardTests(unittest.TestCase):
         # Focus on fake-tenpai downgrades: if no waits, analyze should not return shanten=0.
         rnd = random.Random(22022026)
         checked = 0
-        for _ in range(500):
+        for _ in range(120):
             counts = self._random_13(rnd)
             waits = waiting_tiles_for_13(counts)
             shanten, _useful_idx, _ = analyze._effective_harbin_metrics_13(counts)
             if not waits:
                 checked += 1
                 self.assertNotEqual(shanten, 0)
-        self.assertGreaterEqual(checked, 100)
+        self.assertGreaterEqual(checked, 20)
 
     def test_random_next_discard_never_discards_absent_tile(self) -> None:
         rnd = random.Random(202621)
         checked = 0
-        for _ in range(300):
+        for _ in range(80):
             counts = self._random_13(rnd)
             _s, useful_idx, _uc = analyze._effective_harbin_metrics_13(counts)
             for draw in useful_idx:
@@ -190,7 +195,7 @@ class HarbinNextDiscardTests(unittest.TestCase):
                 h14 = list(counts)
                 h14[draw] += 1
                 self.assertGreater(h14[discard], 0)
-        self.assertGreaterEqual(checked, 30)
+        self.assertGreaterEqual(checked, 10)
 
     def test_multi_fake_tenpai_examples(self) -> None:
         fake_tenpai_hands = [

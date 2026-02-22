@@ -169,8 +169,8 @@ def check_win_14(counts: Sequence[int]) -> WinDetail:
             # JJ: at least one sequence
             if seq_cnt < 1:
                 continue
-            # JJ: at least one triplet; waived if zhong is pair.
-            if p != ZHONG and trip_cnt < 1:
+            # Strict Harbin profile: always require at least one triplet.
+            if trip_cnt < 1:
                 continue
             return WinDetail(
                 True,

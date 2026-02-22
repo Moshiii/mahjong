@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Mahjong Live Discard</title>
+  <style>
+    :root {
+      --bg: #111;
+      --panel: rgba(0, 0, 0, 0.55);
+      --text: #f8f8f8;
+      --accent: #11b89a;
+      --warn: #ffcc66;
+      --box: #6fffe9;
+      --box-text: #00241f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", sans-serif;
+      min-height: 100dvh;
+      overflow: hidden;
+    }
+    .stage {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #000;
+    }
+    .rotate-tip {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      background: rgba(0, 0, 0, 0.82);
+      color: #fff;
+      z-index: 30;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .camera-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+    }
+    video, canvas.overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    canvas.capture {
+      display: none;
+    }
+    .hud {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.2), transparent);
+    }
+    .discard {
+      background: var(--panel);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 17px;
+      line-height: 1.4;
+      font-weight: 700;
+      backdrop-filter: blur(4px);
+    }
+    .meta {
+      margin-top: 8px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: #d8d8d8;
+    }
+    .topbar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+    .badge {
+      background: var(--panel);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 999px;
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+    .ctrl {
+      pointer-events: auto;
+      border: none;
+      border-radius: 999px;
+      padding: 8px 12px;
+      font-size: 13px;
+      color: #fff;
+      background: var(--accent);
+    }
+    .ctrl.stop { background: #5b5b5b; }
+    @media (orientation: portrait) {
+      .rotate-tip { display: flex; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="rotate-tip">请横屏使用（Landscape）</div>
+    <div class="camera-wrap">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="overlay" class="overlay"></canvas>
+      <canvas id="capture" class="capture"></canvas>
+
+      <div class="topbar">
+        <div id="stateBadge" class="badge">未启动</div>
+        <button id="toggleBtn" class="ctrl">开始</button>
+      </div>
+
+      <div class="hud">
+        <div id="discardLine" class="discard">next discard: -</div>
+        <div class="meta">
+          <span id="tileCount">识别: 0 张</span>
+          <span id="latency">推理: - ms</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const video = document.getElementById("video");
+    const overlay = document.getElementById("overlay");
+    const octx = overlay.getContext("2d");
+    const capture = document.getElementById("capture");
+    const cctx = capture.getContext("2d");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const stateBadge = document.getElementById("stateBadge");
+    const discardLine = document.getElementById("discardLine");
+    const tileCountEl = document.getElementById("tileCount");
+    const latencyEl = document.getElementById("latency");
+
+    let stream = null;
+    let timer = null;
+    let running = false;
+    let inFlight = false;
+    let pendingCapture = false;
+    let lastHudUpdateMs = 0;
+    const CAPTURE_INTERVAL_MS = 200; // 5 FPS capture
+    const HUD_UPDATE_INTERVAL_MS = 500; // 2 FPS display update
+
+    function setState(text) {
+      stateBadge.textContent = text;
+    }
+
+    function scaleToOverlay(x, y, w, h) {
+      // Model coordinates come from uploaded capture size.
+      const sx = overlay.width / w;
+      const sy = overlay.height / h;
+      return { x: x * sx, y: y * sy };
+    }
+
+    function drawDetections(detections, srcW, srcH) {
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+      if (!detections || !detections.length || !srcW || !srcH) return;
+
+      octx.lineWidth = 2;
+      octx.font = "14px sans-serif";
+      for (const d of detections) {
+        const p1 = scaleToOverlay(d.x1, d.y1, srcW, srcH);
+        const p2 = scaleToOverlay(d.x2, d.y2, srcW, srcH);
+        const bw = Math.max(1, p2.x - p1.x);
+        const bh = Math.max(1, p2.y - p1.y);
+
+        octx.strokeStyle = "#6fffe9";
+        octx.strokeRect(p1.x, p1.y, bw, bh);
+
+        const label = `${d.token} ${(d.conf * 100).toFixed(0)}%`;
+        const tw = octx.measureText(label).width + 8;
+        const th = 18;
+        octx.fillStyle = "#6fffe9";
+        octx.fillRect(p1.x, Math.max(0, p1.y - th), tw, th);
+        octx.fillStyle = "#00241f";
+        octx.fillText(label, p1.x + 4, Math.max(13, p1.y - 4));
+      }
+    }
+
+    async function sendFrame() {
+      if (!running || !stream || inFlight) return;
+      inFlight = true;
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 360;
+      capture.width = vw;
+      capture.height = vh;
+      cctx.drawImage(video, 0, 0, vw, vh);
+
+      const blob = await new Promise((resolve) => capture.toBlob(resolve, "image/jpeg", 0.85));
+      if (!blob) return;
+
+      const form = new FormData();
+      form.append("frame", blob, "frame.jpg");
+      form.append("client_id", "mobile");
+      form.append("sent_at_ms", String(Date.now()));
+
+      try {
+        const resp = await fetch("/api/frame", { method: "POST", body: form });
+        const data = await resp.json();
+
+        const now = Date.now();
+        const strategy = data.strategy || {};
+        const votedCount = Number(data.recognized_tile_count || 0);
+        const rawCount = Number(data.raw_recognized_tile_count || 0);
+        if (now - lastHudUpdateMs >= HUD_UPDATE_INTERVAL_MS) {
+          if (votedCount !== 13) {
+            discardLine.textContent = `稳定识别 ${votedCount}/13（原始 ${rawCount}/13）`;
+          } else {
+            const nd = strategy.next_discard || "-";
+            discardLine.textContent = `next discard: ${nd}`;
+          }
+          tileCountEl.textContent = `稳定: ${votedCount}/13 原始: ${rawCount}/13`;
+          latencyEl.textContent = `推理: ${data.yolo_latency_ms ?? "-"} ms`;
+          lastHudUpdateMs = now;
+        }
+
+        drawDetections(data.detections || [], capture.width, capture.height);
+      } catch (err) {
+        setState(`上传失败`);
+      } finally {
+        inFlight = false;
+        if (pendingCapture && running) {
+          pendingCapture = false;
+          sendFrame();
+        }
+      }
+    }
+
+    function queueCapture() {
+      if (!running) return;
+      if (inFlight) {
+        pendingCapture = true; // Keep only latest intent; drop backlog.
+        return;
+      }
+      sendFrame();
+    }
+
+    async function start() {
+      try {
+        if (screen.orientation && screen.orientation.lock) {
+          try {
+            await screen.orientation.lock("landscape");
+          } catch (_) {
+            // Some browsers require fullscreen policy; ignore.
+          }
+        }
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: "environment",
+            aspectRatio: { ideal: 16 / 9 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+
+        overlay.width = video.clientWidth;
+        overlay.height = video.clientHeight;
+        running = true;
+        setState("运行中");
+        toggleBtn.textContent = "停止";
+        toggleBtn.classList.add("stop");
+
+        await sendFrame();
+        timer = setInterval(queueCapture, CAPTURE_INTERVAL_MS);
+      } catch (err) {
+        setState("摄像头权限失败");
+      }
+    }
+
+    function stop() {
+      running = false;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      inFlight = false;
+      pendingCapture = false;
+      if (stream) {
+        for (const t of stream.getTracks()) t.stop();
+        stream = null;
+      }
+      video.srcObject = null;
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+      setState("已停止");
+      toggleBtn.textContent = "开始";
+      toggleBtn.classList.remove("stop");
+    }
+
+    toggleBtn.addEventListener("click", () => {
+      if (running) stop();
+      else start();
+    });
+
+    window.addEventListener("resize", () => {
+      overlay.width = video.clientWidth;
+      overlay.height = video.clientHeight;
+    });
+  </script>
+</body>
+</html>

@@ -39,6 +39,15 @@ python3 scripts/analyze_13_shanten.py --deal
 python3 scripts/analyze_13_shanten.py --sim 3
 ```
 
+交互模式（首次输入13张手牌，之后每轮只输入摸到的牌）：
+```bash
+python3 scripts/analyze_13_shanten.py --interactive
+```
+规则：
+- 若摸到牌命中 `useful_draws` 规则，则按 `next_discard` 自动出牌。
+- 若不命中规则，则“摸啥打啥”。
+- 每轮都会打印当前手牌与 `next_discard` 表格。
+
 说明：
 - 输出为单行紧凑格式，便于批量采样和日志分析。
 - 默认快速模式：使用 `RegularShanten + useful draws`，并在 `shanten=0` 时按哈尔滨规则过滤真实听口（避免假听）。
@@ -52,3 +61,33 @@ python3 scripts/analyze_13_shanten.py --sim 3
 - `1t..9t`：条
 - `1b..9b`：饼
 - `z`：红中
+
+## 摄像头网页上传（实验版）
+用于“网页申请摄像头权限 -> 每秒截图上传后端”。后端当前仅收图并返回占位结果，后续可接 YOLO + `next_discard`。
+
+1. 安装依赖：
+```bash
+pip install fastapi uvicorn python-multipart ultralytics
+```
+
+2. 启动服务：
+```bash
+uvicorn web.app:app --host 0.0.0.0 --port 8000
+```
+
+3. 打开网页：
+- 本机：`http://127.0.0.1:8000`
+- 局域网给朋友用：`http://你的IP:8000`
+
+上传图片会落盘到 `web/captures/`。
+
+如需 YOLO + 策略完整流程，请看：
+- `docs/web_camera_yolo_setup.md`
+
+说明：未设置 `MAHJONG_MODEL_PATH` 时，会默认加载 `yolov8n.pt` 做本地联调。
+
+HTTPS 启动（更适合手机摄像头权限）：
+```bash
+./scripts/start_web_https.sh
+```
+默认地址：`https://你的IP:8443`
