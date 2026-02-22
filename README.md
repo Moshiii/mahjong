@@ -1,91 +1,49 @@
-# Harbin Mahjong AI (V1)
+# Harbin Mahjong (Official-Rule Engine)
 
-这是一个哈尔滨麻将 AI 的 V1 骨架工程。  
-你之前写的实验代码已移动到 `archive/`，当前默认用新结构开发。
+本仓库当前仅保留“公开规则口径”实现（以 JJ 规则为主，结合公开资料交叉）。
 
-## 1. 当前规则范围
-- 牌集：`1-9` 万/条/饼 + `红中(z)`，每种最多 4 张
-- 回合流程：`13张 -> 摸1张(14张) -> 打1张(回13张)`
-- 判和规则（V1）：
-1. `14张 = 1对将牌 + 4组面子`
-2. 面子只允许：`刻子(AAA)` 或 `顺子(ABC)`
-3. 4组面子中至少要有 1 组刻子
-4. 整手牌必须含至少一张 `1` 或 `9` 或 `红中`
+## 保留内容
+- `rules/harbin_official.py`：官方口径规则引擎
+- `scripts/demo_harbin_official.py`：命令行演示（14张判和 / 13张听牌）
+- `scripts/analyze_13_shanten.py`：13张基础向听/有效进张（PyMahjongGB）+ 哈尔滨规则过滤
+- `docs/harbin_official_rules.md`：规则来源与实现口径说明
 
-## 2. 目录说明
-- `engine/tiles.py`：牌编码、字符串解析、牌面格式化
-- `rules/harbin.py`：判和、听牌、向听、受入评估
-- `ai/policy_v1.py`：V1 出牌策略排序器
-- `scripts/recommend_discard.py`：命令行入口（给 14 张牌，推荐打哪张）
-
-## 3. `scripts/recommend_discard.py` 怎么用
-### 3.1 基本命令
+## 快速使用
+### 14张判和
 ```bash
-python3 scripts/recommend_discard.py --hand "1w1w2w3w4w5t6t7t3b4b5b7b7bz"
+python3 scripts/demo_harbin_official.py \
+  --hand "1w 2w 3w 4w 5w 6w 7w 8w 9w 1t 1t 1t z z"
 ```
 
-### 3.2 参数
-- `--hand`：必填，14 张手牌
-- `--topk`：可选，显示前几条推荐，默认 `5`
-
-示例：
+### 13张听牌
 ```bash
-python3 scripts/recommend_discard.py --hand "1w1w2w3w4w5t6t7t3b4b5b7b7bz" --topk 8
+python3 scripts/demo_harbin_official.py \
+  --hand "1w 2w 3w 4w 5w 6w 7w 8w 9w 1t 1t 1t z"
 ```
 
-### 3.3 手牌字符串格式
-- `w` = 万，`t` = 条，`b` = 饼，`z` = 红中
-- 例子：`1w`、`9t`、`3b`、`z`
-- 可连写：`1w1w2w3w...`
-
-## 4. 输出怎么读
-输出示例：
-```text
-hand=1w 1w 2w 3w 4w 5t 6t 7t 3b 4b 5b 7b 7b z
-01. discard=z shanten=0 ukeire=4 waits=7b,1w
-02. discard=5t shanten=1 ukeire=0 waits=-
+### 13张向听与有效进张（结合 PyMahjongGB）
+```bash
+python3 scripts/analyze_13_shanten.py \
+  --hand "1w 2w 3w 4w 5w 6w 7w 8w 9w 1t 1t 1t z"
+```
+也支持紧凑输入：
+```bash
+python3 scripts/analyze_13_shanten.py --hand "1569w2599t236bzz"
+```
+随机发一手13张：
+```bash
+python3 scripts/analyze_13_shanten.py --deal
 ```
 
-字段说明：
-- `discard`：建议打出的牌
-- `shanten`：打完这张后，离“听牌”还有几步（本项目的简化定义）
-- `ukeire`：受入总数，能让牌更接近和牌/直接和牌的有效进张数量（按剩余拷贝数估计）
-- `waits`：如果已经听牌，可胡的牌种列表；`-` 表示当前未听牌
+说明：
+- 输出为单行紧凑格式，便于批量采样和日志分析。
+- 默认快速模式：优先计算 `RegularShanten + useful draws`，仅在 `shanten=1` 时做哈尔滨“一进一听”检查并过滤进张。
+- 输出包含 `next_discard`，格式为 `抓牌>弃牌`，表示“摸到该 useful_draw 后推荐打哪张”。
+- 输出使用紧凑表示（例如 `1234789w12345679t145678bz`），`next_discard` 按“弃牌分组”聚合。
+- 随机演示：`python3 scripts/analyze_13_shanten.py --demo --samples 5`
 
-## 5. 术语解释（你提到的关键概念）
-### 判和
-判断一手 14 张是否满足和牌结构。  
-在本项目里由 `rules/harbin.py` 的 `is_win_14` 负责。
-
-### 听牌
-13 张状态下，只要再摸 1 张就能和牌。  
-在代码里由 `winning_tiles_for_13` 返回“听哪些牌”。
-
-### 向听
-距离听牌的步数指标，越小越好。  
-本项目当前是简化版：
-- `0`：已经听牌
-- `1`：一轮内可达听牌（摸1打1后可听）
-- `2`：其余情况（更远）
-
-### 受入评估（ukeire）
-“哪些进张是有效的、总共有多少张有效牌可进”。  
-受入越大，通常后续速度和稳定性越好。
-
-## 6. `ai/policy_v1.py` 的策略到底是什么
-V1 是一个启发式排序策略，不是神经网络：
-1. 向听更小优先（更快进入听牌）
-2. 同向听下，受入更大优先（后续可改良机会更多）
-3. 再同分时，听口数更多优先（可胡牌种更多）
-
-对应代码在 `ai/policy_v1.py`：
-- `rank_discard_options(counts14)`  
-它会对每个可打牌动作打分并排序，CLI 只负责展示结果。
-
-## 7. 注意事项
-- 这是 V1 原型，目标是先把“可解释、可跑通”的决策链打通。
-- 后续可升级为：
-1. 更精细向听（非 0/1/2 简化）
-2. 两步受入/期望步数评估
-3. 融合对手信息与牌河信息
-4. 训练式策略（监督学习 / RL）
+## 牌表示
+- `1w..9w`：万
+- `1t..9t`：条
+- `1b..9b`：饼
+- `z`：红中
