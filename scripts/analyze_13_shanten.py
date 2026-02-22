@@ -16,6 +16,8 @@ from rules.harbin_official import (  # noqa: E402
     MAX_COPIES,
     TILE_TYPES,
     parse_hand,
+    tile_to_index,
+    waiting_tiles_for_13,
 )
 
 try:
@@ -147,15 +149,28 @@ def _idx_to_cn_tile(i: int) -> str:
 
 
 @lru_cache(maxsize=None)
-def _effective_regular_metrics_13(state: Tuple[int, ...]) -> tuple[int, tuple[int, ...], int]:
+def _base_harbin_score_13(state: Tuple[int, ...]) -> tuple[int, int]:
     mj_hand = _counts_to_mjgb_hand(state)
     py_shanten, py_useful_codes = RegularShanten(hand=mj_hand)
     py_useful_idx = tuple(sorted({_mjgb_code_to_idx(x) for x in py_useful_codes}))
-    return py_shanten, py_useful_idx, _remaining_count(state, py_useful_idx)
+    if py_shanten != 0:
+        return py_shanten, _remaining_count(state, py_useful_idx)
+
+    waits = tuple(sorted(tile_to_index(t) for t in waiting_tiles_for_13(state)))
+    if not waits:
+        # RegularShanten says tenpai but Harbin cannot win on any draw: treat as iishanten.
+        return 1, 0
+    return 0, _remaining_count(state, waits)
 
 
-def _best_discard_after_draw(
-    counts13: Sequence[int], draw: int
+@lru_cache(maxsize=None)
+def _harbin_waits_13(state: Tuple[int, ...]) -> tuple[int, ...]:
+    return tuple(sorted(tile_to_index(t) for t in waiting_tiles_for_13(state)))
+
+
+@lru_cache(maxsize=None)
+def _best_discard_after_draw_cached(
+    counts13: Tuple[int, ...], draw: int
 ) -> tuple[int, int, int, int, int]:
     hand14 = list(counts13)
     hand14[draw] += 1
@@ -165,7 +180,7 @@ def _best_discard_after_draw(
             continue
         nxt13 = hand14.copy()
         nxt13[discard] -= 1
-        s, _u, uc = _effective_regular_metrics_13(tuple(nxt13))
+        s, uc = _base_harbin_score_13(tuple(nxt13))
         score = (s, -uc, discard)
         if best is None or score < best[0]:
             best = (score, discard, s, uc, 0, 0)
@@ -174,8 +189,35 @@ def _best_discard_after_draw(
     return best[1], best[2], best[3], best[4], best[5]
 
 
+def _best_discard_after_draw(
+    counts13: Sequence[int], draw: int
+) -> tuple[int, int, int, int, int]:
+    return _best_discard_after_draw_cached(tuple(counts13), draw)
+
+
+@lru_cache(maxsize=None)
+def _effective_harbin_metrics_13(state: Tuple[int, ...]) -> tuple[int, tuple[int, ...], int]:
+    base_s, base_uc = _base_harbin_score_13(state)
+    if base_s == 0:
+        waits = _harbin_waits_13(state)
+        return 0, waits, _remaining_count(state, waits)
+
+    useful_idx: list[int] = []
+    base_key = (base_s, -base_uc)
+    for draw in range(TILE_TYPES):
+        if state[draw] >= MAX_COPIES:
+            continue
+        _discard, s, uc, _x, _y = _best_discard_after_draw_cached(state, draw)
+        if (s, -uc) < base_key:
+            useful_idx.append(draw)
+
+    useful_tuple = tuple(useful_idx)
+    useful_count = _remaining_count(state, useful_tuple)
+    return base_s, useful_tuple, useful_count
+
+
 def _analyze_line(counts: Sequence[int], explain: bool) -> str:
-    py_shanten, final_useful_idx, final_useful_count = _effective_regular_metrics_13(tuple(counts))
+    py_shanten, final_useful_idx, final_useful_count = _effective_harbin_metrics_13(tuple(counts))
 
     base = (
         f"hand={_counts_to_compact(counts)} | "
@@ -205,7 +247,7 @@ def _analyze_line(counts: Sequence[int], explain: bool) -> str:
 
     out = base + " | next_discard=" + next_rule
     if explain:
-        out += " | explain=policy=regular;score_by(s asc,uc desc,tile asc);" + ",".join(explain_parts)
+        out += " | explain=policy=harbin_filtered;score_by(s asc,uc desc,tile asc);" + ",".join(explain_parts)
     return out
 
 
@@ -241,7 +283,7 @@ def _next_discard_rule(
 
 def _simulate_once(sim_id: int, max_steps: int = 300) -> None:
     hand, wall = _deal_13_with_wall()
-    s0, u0, uc0 = _effective_regular_metrics_13(tuple(hand))
+    s0, u0, uc0 = _effective_harbin_metrics_13(tuple(hand))
     n0, _ = _next_discard_rule(hand, u0)
     print(
         f"[sim={sim_id}] start hand={_counts_to_compact(hand)} "
@@ -249,7 +291,7 @@ def _simulate_once(sim_id: int, max_steps: int = 300) -> None:
     )
 
     for step in range(1, max_steps + 1):
-        s, useful_idx, uc = _effective_regular_metrics_13(tuple(hand))
+        s, useful_idx, uc = _effective_harbin_metrics_13(tuple(hand))
         if s == 0:
             print(
                 f"[sim={sim_id}] stop=tenpai step={step - 1} hand={_counts_to_compact(hand)} "
@@ -264,16 +306,13 @@ def _simulate_once(sim_id: int, max_steps: int = 300) -> None:
             return
 
         draw_is_useful = draw in set(useful_idx)
-        if draw_is_useful:
-            discard, _, _, _, _ = _best_discard_after_draw(hand, draw)
-        else:
-            discard = draw
+        discard, _, _, _, _ = _best_discard_after_draw(hand, draw)
         hand14 = list(hand)
         hand14[draw] += 1
         hand14[discard] -= 1
         hand = tuple(hand14)
 
-        ns, nuseful_idx, nuc = _effective_regular_metrics_13(tuple(hand))
+        ns, nuseful_idx, nuc = _effective_harbin_metrics_13(tuple(hand))
         nrule, _ = _next_discard_rule(hand, nuseful_idx)
         print(
             f"[sim={sim_id}] step={step} draw={_idx_to_cn_tile(draw)} "
@@ -288,7 +327,7 @@ def _simulate_once(sim_id: int, max_steps: int = 300) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Fast 13-tile analysis: RegularShanten/useful + Harbin iishanten check"
+        description="Fast 13-tile analysis: RegularShanten/useful + Harbin tenpai filter"
     )
     mode = parser.add_mutually_exclusive_group(required=False)
     mode.add_argument("--hand", required=False, help='13 tiles like "1w 2w 3w 4w 5w 6w 7w 8w 9w 1t 1t 1t z"')

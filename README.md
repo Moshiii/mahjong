@@ -41,7 +41,7 @@ python3 scripts/analyze_13_shanten.py --sim 3
 
 说明：
 - 输出为单行紧凑格式，便于批量采样和日志分析。
-- 默认快速模式：使用纯 `RegularShanten + useful draws` 作为策略评分。
+- 默认快速模式：使用 `RegularShanten + useful draws`，并在 `shanten=0` 时按哈尔滨规则过滤真实听口（避免假听）。
 - 输出包含 `next_discard`，格式为 `抓牌>弃牌`，表示“摸到该 useful_draw 后推荐打哪张”。
 - 输出使用紧凑中文表示（例如 `1234789万12345679条145678饼中`），`next_discard` 按“弃牌分组”聚合。
 - 随机演示：`python3 scripts/analyze_13_shanten.py --demo --samples 5`
